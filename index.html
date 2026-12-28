@@ -222,8 +222,9 @@
       <div id="hud" class="hud hidden">
         <div class="hud-stats">
           <span id="hudLevel" class="pill">Level 1 / 3</span>
-          <span id="hudScore" class="pill">Stars 0 / 5</span>
-          <span id="hudLives" class="pill">Lives 3</span>
+          <span id="hudScore" class="pill">Fixed 0 / 3</span>
+          <span id="hudCarry" class="pill">Carry: Empty</span>
+          <span id="hudLives" class="pill">Health 100%</span>
         </div>
         <button id="btnPause" class="btn btn-secondary btn-sm hud-pause" type="button">Pause</button>
       </div>
@@ -232,8 +233,8 @@
       <div id="screenHome" class="overlay">
         <div class="card">
           <span class="badge badge-accent">60 FPS Fixed Timestep</span>
-          <h1>Star Collector</h1>
-          <p>Move with mouse, touch, or arrow keys. Collect all stars to clear each level and avoid the red hazards.</p>
+          <h1>Cell Repair Bot</h1>
+          <p>Move with WASD, Arrow keys, or click. Press Space or click a part/damage site to pick up and install one repair part at a time.</p>
           <div class="btn-group">
             <button id="btnPlay" class="btn btn-primary" type="button">Play</button>
           </div>
@@ -304,7 +305,7 @@
     (() => {
       "use strict";
 
-      // Logical world dimensions (aspect ratio 16:9)
+      // Logical world dimensions (16:9 aspect ratio)
       const WORLD_WIDTH = 960;
       const WORLD_HEIGHT = 540;
       const ASPECT_RATIO = WORLD_WIDTH / WORLD_HEIGHT;
@@ -312,7 +313,15 @@
       // Fixed-timestep 60 FPS configuration
       const FIXED_FPS = 60;
       const FIXED_DT = 1 / FIXED_FPS;
-      const MAX_FRAME_DT = 0.25; // Prevents spiral of death after tab switch/lag
+      const MAX_FRAME_DT = 0.25;
+
+      // Cell membrane ellipse geometry
+      const CELL = {
+        cx: WORLD_WIDTH / 2,
+        cy: WORLD_HEIGHT / 2 + 12,
+        rx: 430,
+        ry: 230,
+      };
 
       // Game states
       const GameState = Object.freeze({
@@ -324,10 +333,78 @@
         LOSE: "lose",
       });
 
+      const PART_COLORS = {
+        core: "#38bdf8",
+        coil: "#fbbf24",
+        patch: "#4ade80",
+      };
+
       const LEVELS = [
-        { targetStars: 5, hazardCount: 3, hazardSpeed: 130 },
-        { targetStars: 7, hazardCount: 5, hazardSpeed: 170 },
-        { targetStars: 9, hazardCount: 7, hazardSpeed: 210 },
+        {
+          drainPerSec: 1.4,
+          organelles: [
+            { id: "nuc", type: "nucleus", x: 480, y: 270, r: 58 },
+            { id: "m1", type: "mitochondria", x: 260, y: 200, r: 34 },
+            { id: "m2", type: "mitochondria", x: 700, y: 340, r: 34 },
+            { id: "v1", type: "vacuole", x: 700, y: 195, r: 28 },
+          ],
+          sites: [
+            { orgId: "m1", angle: -0.4, fixed: false },
+            { orgId: "nuc", angle: 0.9, fixed: false },
+            { orgId: "m2", angle: 2.6, fixed: false },
+          ],
+          pickups: [
+            { x: 210, y: 340 },
+            { x: 785, y: 270 },
+          ],
+        },
+        {
+          drainPerSec: 1.9,
+          organelles: [
+            { id: "nuc", type: "nucleus", x: 480, y: 275, r: 56 },
+            { id: "m1", type: "mitochondria", x: 250, y: 185, r: 34 },
+            { id: "m2", type: "mitochondria", x: 275, y: 375, r: 32 },
+            { id: "m3", type: "mitochondria", x: 710, y: 190, r: 34 },
+            { id: "v1", type: "vacuole", x: 715, y: 370, r: 30 },
+          ],
+          sites: [
+            { orgId: "m1", angle: 0.3, fixed: false },
+            { orgId: "m2", angle: -0.8, fixed: false },
+            { orgId: "nuc", angle: -1.4, fixed: false },
+            { orgId: "m3", angle: 2.8, fixed: false },
+            { orgId: "v1", angle: -2.2, fixed: false },
+          ],
+          pickups: [
+            { x: 170, y: 275 },
+            { x: 790, y: 280 },
+          ],
+        },
+        {
+          drainPerSec: 2.3,
+          organelles: [
+            { id: "nuc", type: "nucleus", x: 480, y: 275, r: 58 },
+            { id: "m1", type: "mitochondria", x: 260, y: 175, r: 32 },
+            { id: "m2", type: "mitochondria", x: 255, y: 370, r: 32 },
+            { id: "m3", type: "mitochondria", x: 700, y: 175, r: 32 },
+            { id: "m4", type: "mitochondria", x: 705, y: 375, r: 32 },
+            { id: "v1", type: "vacuole", x: 380, y: 165, r: 24 },
+            { id: "v2", type: "vacuole", x: 585, y: 385, r: 24 },
+          ],
+          sites: [
+            { orgId: "m1", angle: 0.5, fixed: false },
+            { orgId: "v1", angle: 1.5, fixed: false },
+            { orgId: "m2", angle: -0.6, fixed: false },
+            { orgId: "nuc", angle: -0.2, fixed: false },
+            { orgId: "m3", angle: 2.6, fixed: false },
+            { orgId: "v2", angle: -1.6, fixed: false },
+            { orgId: "m4", angle: -2.5, fixed: false },
+          ],
+          pickups: [
+            { x: 160, y: 275 },
+            { x: 800, y: 275 },
+            { x: 480, y: 445 },
+          ],
+        },
       ];
 
       // DOM references
@@ -338,6 +415,7 @@
       const hud = document.getElementById("hud");
       const hudLevel = document.getElementById("hudLevel");
       const hudScore = document.getElementById("hudScore");
+      const hudCarry = document.getElementById("hudCarry");
       const hudLives = document.getElementById("hudLives");
 
       const screens = {
@@ -357,37 +435,37 @@
       // Runtime state
       let state = GameState.HOME;
       let levelIndex = 0;
-      let starsCollected = 0;
-      let totalScore = 0;
-      let lives = 3;
-      let hitCooldown = 0;
+      let cellHealth = 100;
+      let fixedCount = 0;
+      let totalFixed = 0;
       let bgTime = 0;
+
+      let organelles = [];
+      let repairSites = [];
+      let pickupStations = [];
 
       // Loop timing
       let accumulator = 0;
       let lastTimestamp = performance.now();
 
-      // Pointer position in logical canvas coordinates
-      const pointer = {
-        active: false,
-        x: WORLD_WIDTH / 2,
-        y: WORLD_HEIGHT / 2,
-      };
-
+      // Input state
       const keys = new Set();
+      let moveTarget = null; // { x, y, interactType?, interactRef? }
 
-      // Entities
-      const player = {
-        x: WORLD_WIDTH / 2,
-        y: WORLD_HEIGHT / 2,
-        radius: 18,
-        speed: 360,
+      // Repair bot
+      const bot = {
+        x: CELL.cx,
+        y: CELL.cy + 120,
+        vx: 0,
+        vy: 0,
+        radius: 17,
+        speed: 260,
+        angle: -Math.PI / 2,
+        carrying: false,
+        bob: 0,
+        actionFlash: 0,
       };
 
-      let star = null;
-      let hazards = [];
-
-      // Fit canvas stage inside any window without stretching
       function resizeCanvas() {
         const vw = window.innerWidth;
         const vh = window.innerHeight;
@@ -412,300 +490,465 @@
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
 
-      // Accurately convert mouse/touch client coordinates to logical world coordinates
       function getCanvasPoint(clientX, clientY) {
         const rect = canvas.getBoundingClientRect();
-        const scaleX = WORLD_WIDTH / rect.width;
-        const scaleY = WORLD_HEIGHT / rect.height;
         return {
-          x: Math.max(0, Math.min(WORLD_WIDTH, (clientX - rect.left) * scaleX)),
-          y: Math.max(0, Math.min(WORLD_HEIGHT, (clientY - rect.top) * scaleY)),
+          x: Math.max(0, Math.min(WORLD_WIDTH, ((clientX - rect.left) * WORLD_WIDTH) / rect.width)),
+          y: Math.max(0, Math.min(WORLD_HEIGHT, ((clientY - rect.top) * WORLD_HEIGHT) / rect.height)),
         };
       }
 
-      // UI state transitions
       function setState(nextState, reason = "") {
         state = nextState;
-
         Object.entries(screens).forEach(([key, el]) => {
           el.classList.toggle("hidden", key !== nextState);
         });
-
         hud.classList.toggle("hidden", nextState !== GameState.PLAYING);
-
         if (nextState === GameState.PAUSED) {
           pauseReason.textContent = reason || "Take a breather whenever you need.";
         }
-
-        // Reset timing delta on transitions so no big catch-up jump occurs
         accumulator = 0;
         lastTimestamp = performance.now();
         updateHud();
       }
 
       function updateHud() {
-        const cfg = LEVELS[levelIndex];
+        const total = repairSites.length || 1;
         hudLevel.textContent = `Level ${levelIndex + 1} / ${LEVELS.length}`;
-        hudScore.textContent = `Stars ${starsCollected} / ${cfg.targetStars}`;
-        hudLives.textContent = `Lives ${lives}`;
-      }
-
-      function spawnStar() {
-        const margin = 60;
-        let x, y;
-        do {
-          x = margin + Math.random() * (WORLD_WIDTH - margin * 2);
-          y = margin + 40 + Math.random() * (WORLD_HEIGHT - margin * 2 - 40);
-        } while (Math.hypot(x - player.x, y - player.y) < 120);
-
-        star = { x, y, radius: 14, pulse: 0 };
+        hudScore.textContent = `Fixed ${fixedCount} / ${total}`;
+        hudCarry.textContent = bot.carrying ? "Carry: Repair Part" : "Carry: Empty";
+        hudLives.textContent = `Health ${Math.max(0, Math.ceil(cellHealth))}%`;
       }
 
       function startLevel(index) {
         levelIndex = index;
         const cfg = LEVELS[levelIndex];
-        starsCollected = 0;
-        lives = 3;
-        hitCooldown = 1.0;
 
-        player.x = WORLD_WIDTH / 2;
-        player.y = WORLD_HEIGHT / 2;
-        pointer.active = false;
-        pointer.x = player.x;
-        pointer.y = player.y;
+        organelles = cfg.organelles.map((o) => ({ ...o }));
+        pickupStations = cfg.pickups.map((p) => ({ x: p.x, y: p.y, r: 24 }));
+        repairSites = cfg.sites.map((s) => {
+          const org = organelles.find((o) => o.id === s.orgId);
+          return {
+            orgId: s.orgId,
+            x: org.x + Math.cos(s.angle) * (org.r + 4),
+            y: org.y + Math.sin(s.angle) * (org.r + 4),
+            fixed: false,
+            r: 18,
+          };
+        });
 
-        hazards = [];
-        for (let i = 0; i < cfg.hazardCount; i++) {
-          const angle = Math.random() * Math.PI * 2;
-          const speed = cfg.hazardSpeed * (0.85 + Math.random() * 0.3);
-          let hx, hy;
-          do {
-            hx = 60 + Math.random() * (WORLD_WIDTH - 120);
-            hy = 90 + Math.random() * (WORLD_HEIGHT - 150);
-          } while (Math.hypot(hx - player.x, hy - player.y) < 160);
+        fixedCount = 0;
+        cellHealth = 100;
+        moveTarget = null;
 
-          hazards.push({
-            x: hx,
-            y: hy,
-            vx: Math.cos(angle) * speed,
-            vy: Math.sin(angle) * speed,
-            radius: 16,
-          });
-        }
+        bot.x = CELL.cx;
+        bot.y = CELL.cy + 125;
+        bot.vx = 0;
+        bot.vy = 0;
+        bot.angle = -Math.PI / 2;
+        bot.carrying = false;
+        bot.actionFlash = 0;
 
-        spawnStar();
         setState(GameState.PLAYING);
       }
 
       function startNewGame() {
-        totalScore = 0;
+        totalFixed = 0;
         startLevel(0);
       }
 
-      // Fixed-timestep simulation update
-      function update(dt) {
-        bgTime += dt;
+      // Attempt to pick up a repair part or install one on a nearby damaged site
+      function tryInteract() {
+        const reach = 58;
 
-        if (state !== GameState.PLAYING) {
-          return;
-        }
-
-        if (hitCooldown > 0) {
-          hitCooldown = Math.max(0, hitCooldown - dt);
-        }
-
-        // Player movement: keyboard OR pointer tracking
-        let dx = 0;
-        let dy = 0;
-        if (keys.has("ArrowLeft") || keys.has("KeyA")) dx -= 1;
-        if (keys.has("ArrowRight") || keys.has("KeyD")) dx += 1;
-        if (keys.has("ArrowUp") || keys.has("KeyW")) dy -= 1;
-        if (keys.has("ArrowDown") || keys.has("KeyS")) dy += 1;
-
-        if (dx !== 0 || dy !== 0) {
-          const len = Math.hypot(dx, dy);
-          player.x += (dx / len) * player.speed * dt;
-          player.y += (dy / len) * player.speed * dt;
-          pointer.active = false;
-        } else if (pointer.active) {
-          const pdx = pointer.x - player.x;
-          const pdy = pointer.y - player.y;
-          const dist = Math.hypot(pdx, pdy);
-          const step = player.speed * 1.4 * dt;
-          if (dist > 2) {
-            const move = Math.min(dist, step);
-            player.x += (pdx / dist) * move;
-            player.y += (pdy / dist) * move;
+        if (!bot.carrying) {
+          // Pick up from nearest station within reach
+          let best = null;
+          let bestDist = Infinity;
+          for (const p of pickupStations) {
+            const d = Math.hypot(bot.x - p.x, bot.y - p.y);
+            if (d <= reach + p.r * 0.5 && d < bestDist) {
+              best = p;
+              bestDist = d;
+            }
           }
-        }
-
-        // Clamp player inside world bounds
-        player.x = Math.max(player.radius, Math.min(WORLD_WIDTH - player.radius, player.x));
-        player.y = Math.max(player.radius, Math.min(WORLD_HEIGHT - player.radius, player.y));
-
-        // Update star animation & check collection
-        if (star) {
-          star.pulse += dt * 4;
-          const distToStar = Math.hypot(player.x - star.x, player.y - star.y);
-          if (distToStar < player.radius + star.radius) {
-            starsCollected += 1;
-            totalScore += 100;
+          if (best) {
+            bot.carrying = true;
+            bot.actionFlash = 0.25;
+            updateHud();
+            return true;
+          }
+        } else {
+          // Place on nearest unfixed repair site within reach
+          let best = null;
+          let bestDist = Infinity;
+          for (const s of repairSites) {
+            if (s.fixed) continue;
+            const d = Math.hypot(bot.x - s.x, bot.y - s.y);
+            if (d <= reach + s.r * 0.5 && d < bestDist) {
+              best = s;
+              bestDist = d;
+            }
+          }
+          if (best) {
+            best.fixed = true;
+            bot.carrying = false;
+            bot.actionFlash = 0.3;
+            fixedCount += 1;
+            totalFixed += 1;
+            cellHealth = Math.min(100, cellHealth + 10);
             updateHud();
 
-            const cfg = LEVELS[levelIndex];
-            if (starsCollected >= cfg.targetStars) {
+            if (fixedCount >= repairSites.length) {
               if (levelIndex + 1 < LEVELS.length) {
                 levelCompleteTitle.textContent = `Level ${levelIndex + 1} Complete!`;
-                levelCompleteSummary.textContent = `Total score: ${totalScore}. Ready for level ${levelIndex + 2}?`;
+                levelCompleteSummary.textContent = `All sites repaired. Ready for level ${levelIndex + 2}?`;
                 setState(GameState.LEVEL_COMPLETE);
               } else {
-                winSummary.textContent = `You cleared all ${LEVELS.length} levels with a score of ${totalScore}!`;
+                winSummary.textContent = `All ${LEVELS.length} levels repaired! Total fixes: ${totalFixed}.`;
                 setState(GameState.WIN);
               }
-              return;
             }
-            spawnStar();
+            return true;
           }
         }
+        return false;
+      }
 
-        // Update hazards & check collisions
-        for (const h of hazards) {
-          h.x += h.vx * dt;
-          h.y += h.vy * dt;
+      // Smooth collision resolution with elliptical cell membrane and circular organelles
+      function resolveCollisions() {
+        const margin = bot.radius + 6;
+        const innerRx = CELL.rx - margin;
+        const innerRy = CELL.ry - margin;
 
-          if (h.x - h.radius < 0) {
-            h.x = h.radius;
-            h.vx = Math.abs(h.vx);
-          } else if (h.x + h.radius > WORLD_WIDTH) {
-            h.x = WORLD_WIDTH - h.radius;
-            h.vx = -Math.abs(h.vx);
-          }
-
-          if (h.y - h.radius < 0) {
-            h.y = h.radius;
-            h.vy = Math.abs(h.vy);
-          } else if (h.y + h.radius > WORLD_HEIGHT) {
-            h.y = WORLD_HEIGHT - h.radius;
-            h.vy = -Math.abs(h.vy);
-          }
-
-          if (hitCooldown <= 0 && Math.hypot(player.x - h.x, player.y - h.y) < player.radius + h.radius) {
-            lives -= 1;
-            hitCooldown = 1.25;
-            updateHud();
-
-            if (lives <= 0) {
-              loseSummary.textContent = `Reached level ${levelIndex + 1} with a score of ${totalScore}.`;
-              setState(GameState.LOSE);
-              return;
+        // Multiple relaxation passes ensure smooth sliding in tight corners
+        for (let pass = 0; pass < 3; pass++) {
+          // Organelle circles: push bot outward along normal so it slides cleanly around
+          for (const org of organelles) {
+            const dx = bot.x - org.x;
+            const dy = bot.y - org.y;
+            const dist = Math.hypot(dx, dy);
+            const minDist = org.r + bot.radius;
+            if (dist < minDist) {
+              const nx = dist > 0.0001 ? dx / dist : 1;
+              const ny = dist > 0.0001 ? dy / dist : 0;
+              bot.x = org.x + nx * minDist;
+              bot.y = org.y + ny * minDist;
             }
+          }
+
+          // Cell membrane ellipse: pull bot smoothly inside the curved boundary
+          const ex = (bot.x - CELL.cx) / innerRx;
+          const ey = (bot.y - CELL.cy) / innerRy;
+          const eDist = Math.hypot(ex, ey);
+          if (eDist > 1) {
+            bot.x = CELL.cx + (ex / eDist) * innerRx;
+            bot.y = CELL.cy + (ey / eDist) * innerRy;
           }
         }
       }
 
-      // Render world
+      function update(dt) {
+        bgTime += dt;
+        if (state !== GameState.PLAYING) return;
+
+        bot.bob += dt * 7;
+        if (bot.actionFlash > 0) bot.actionFlash = Math.max(0, bot.actionFlash - dt);
+
+        // Drain cell health gently while damaged sites remain
+        const remaining = repairSites.length - fixedCount;
+        if (remaining > 0) {
+          cellHealth -= LEVELS[levelIndex].drainPerSec * (remaining / repairSites.length) * dt;
+          if (cellHealth <= 0) {
+            cellHealth = 0;
+            updateHud();
+            loseSummary.textContent = `Cell integrity failed on level ${levelIndex + 1}.`;
+            setState(GameState.LOSE);
+            return;
+          }
+          updateHud();
+        }
+
+        // Keyboard input overrides click-to-move
+        let ix = 0;
+        let iy = 0;
+        if (keys.has("ArrowLeft") || keys.has("KeyA")) ix -= 1;
+        if (keys.has("ArrowRight") || keys.has("KeyD")) ix += 1;
+        if (keys.has("ArrowUp") || keys.has("KeyW")) iy -= 1;
+        if (keys.has("ArrowDown") || keys.has("KeyS")) iy += 1;
+
+        let targetVx = 0;
+        let targetVy = 0;
+
+        if (ix !== 0 || iy !== 0) {
+          moveTarget = null;
+          const len = Math.hypot(ix, iy);
+          targetVx = (ix / len) * bot.speed;
+          targetVy = (iy / len) * bot.speed;
+        } else if (moveTarget) {
+          const dx = moveTarget.x - bot.x;
+          const dy = moveTarget.y - bot.y;
+          const dist = Math.hypot(dx, dy);
+
+          if (dist < 10) {
+            if (moveTarget.interact) tryInteract();
+            moveTarget = null;
+          } else {
+            // If clicking a pickup/site, trigger interaction as soon as we're in reach
+            if (moveTarget.interact && dist < 52) {
+              tryInteract();
+              moveTarget = null;
+            } else {
+              targetVx = (dx / dist) * bot.speed;
+              targetVy = (dy / dist) * bot.speed;
+            }
+          }
+        }
+
+        // Smooth acceleration/deceleration
+        const blend = Math.min(1, dt * 16);
+        bot.vx += (targetVx - bot.vx) * blend;
+        bot.vy += (targetVy - bot.vy) * blend;
+
+        const prevX = bot.x;
+        const prevY = bot.y;
+
+        bot.x += bot.vx * dt;
+        bot.y += bot.vy * dt;
+
+        resolveCollisions();
+
+        // Derive actual sliding velocity for smooth facing angle
+        const actualVx = (bot.x - prevX) / dt;
+        const actualVy = (bot.y - prevY) / dt;
+        const actualSpeed = Math.hypot(actualVx, actualVy);
+        if (actualSpeed > 15) {
+          const desiredAngle = Math.atan2(actualVy, actualVx);
+          let diff = desiredAngle - bot.angle;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          bot.angle += diff * Math.min(1, dt * 14);
+        }
+      }
+
+      function drawRepairPart(x, y, scale = 1) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+        ctx.fillStyle = "#fbbf24";
+        ctx.strokeStyle = "#fef3c7";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(-8, -8, 16, 16, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawBot() {
+        ctx.save();
+        ctx.translate(bot.x, bot.y);
+
+        // Soft contact shadow
+        ctx.fillStyle = "rgba(0, 0, 0, 0.32)";
+        ctx.beginPath();
+        ctx.ellipse(0, bot.radius * 0.85, bot.radius * 0.9, bot.radius * 0.42, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Action flash ring
+        if (bot.actionFlash > 0) {
+          ctx.strokeStyle = `rgba(74, 222, 128, ${bot.actionFlash * 3})`;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, bot.radius + 14 * (1 - bot.actionFlash / 0.3), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        ctx.rotate(bot.angle);
+
+        // Side treads / thrusters
+        ctx.fillStyle = "#334155";
+        ctx.beginPath();
+        ctx.roundRect(-12, -bot.radius - 2, 18, 6, 3);
+        ctx.roundRect(-12, bot.radius - 4, 18, 6, 3);
+        ctx.fill();
+
+        // Bot chassis dome
+        ctx.fillStyle = "#e2e8f0";
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, bot.radius - 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Front visor
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.roundRect(2, -9, 10, 18, 5);
+        ctx.fill();
+
+        // Glowing eyes
+        ctx.fillStyle = "#38bdf8";
+        ctx.beginPath();
+        ctx.arc(8, -4, 2.1, 0, Math.PI * 2);
+        ctx.arc(8, 4, 2.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Front gripper arms
+        ctx.strokeStyle = "#94a3b8";
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(10, -10);
+        ctx.lineTo(18, bot.carrying ? -12 : -9);
+        ctx.moveTo(10, 10);
+        ctx.lineTo(18, bot.carrying ? 12 : 9);
+        ctx.stroke();
+
+        // Carried repair part
+        if (bot.carrying) {
+          drawRepairPart(20, 0, 0.9);
+        }
+
+        ctx.restore();
+      }
+
       function render() {
         ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
-        // Background
-        const grad = ctx.createLinearGradient(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-        grad.addColorStop(0, "#0b1120");
-        grad.addColorStop(1, "#172554");
-        ctx.fillStyle = grad;
+        // Outer backdrop
+        ctx.fillStyle = "#07111d";
         ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
-        // Subtle grid
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
-        ctx.lineWidth = 1;
-        const gridSize = 48;
+        // Cell membrane outer glow
+        ctx.save();
         ctx.beginPath();
-        for (let x = gridSize; x < WORLD_WIDTH; x += gridSize) {
-          ctx.moveTo(x, 0);
-          ctx.lineTo(x, WORLD_HEIGHT);
-        }
-        for (let y = gridSize; y < WORLD_HEIGHT; y += gridSize) {
-          ctx.moveTo(0, y);
-          ctx.lineTo(WORLD_WIDTH, y);
-        }
+        ctx.ellipse(CELL.cx, CELL.cy, CELL.rx + 10, CELL.ry + 10, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(20, 184, 166, 0.14)";
+        ctx.fill();
+
+        // Cell cytoplasm interior
+        const grad = ctx.createRadialGradient(CELL.cx, CELL.cy - 40, 40, CELL.cx, CELL.cy, CELL.rx);
+        grad.addColorStop(0, "#132f4c");
+        grad.addColorStop(1, "#0b1d30");
+        ctx.beginPath();
+        ctx.ellipse(CELL.cx, CELL.cy, CELL.rx, CELL.ry, 0, 0, Math.PI * 2);
+        ctx.fillStyle = grad;
+        ctx.fill();
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = "#2dd4bf";
         ctx.stroke();
+        ctx.restore();
 
-        // Draw star target
-        if (star && state !== GameState.HOME) {
-          const r = star.radius + Math.sin(star.pulse) * 2.5;
+        // Organelles
+        for (const org of organelles) {
           ctx.save();
-          ctx.translate(star.x, star.y);
-          ctx.fillStyle = "#facc15";
-          ctx.shadowColor = "rgba(250, 204, 21, 0.7)";
-          ctx.shadowBlur = 18;
-          ctx.beginPath();
-          for (let i = 0; i < 5; i++) {
-            const outerA = (i * 2 * Math.PI) / 5 - Math.PI / 2;
-            const innerA = outerA + Math.PI / 5;
-            if (i === 0) ctx.moveTo(Math.cos(outerA) * r, Math.sin(outerA) * r);
-            else ctx.lineTo(Math.cos(outerA) * r, Math.sin(outerA) * r);
-            ctx.lineTo(Math.cos(innerA) * (r * 0.45), Math.sin(innerA) * (r * 0.45));
-          }
-          ctx.closePath();
-          ctx.fill();
-          ctx.restore();
-        }
-
-        // Draw hazards
-        if (state !== GameState.HOME) {
-          for (const h of hazards) {
-            ctx.save();
-            ctx.fillStyle = "#f43f5e";
-            ctx.shadowColor = "rgba(244, 63, 94, 0.55)";
-            ctx.shadowBlur = 14;
+          ctx.translate(org.x, org.y);
+          if (org.type === "nucleus") {
+            ctx.fillStyle = "#4c1d95";
+            ctx.strokeStyle = "#a78bfa";
+            ctx.lineWidth = 4;
             ctx.beginPath();
-            ctx.arc(h.x, h.y, h.radius, 0, Math.PI * 2);
+            ctx.arc(0, 0, org.r, 0, Math.PI * 2);
             ctx.fill();
-            ctx.fillStyle = "#ffe4e6";
+            ctx.stroke();
+            ctx.fillStyle = "rgba(196, 181, 253, 0.25)";
             ctx.beginPath();
-            ctx.arc(h.x - 4, h.y - 4, 4, 0, Math.PI * 2);
+            ctx.arc(-10, -10, org.r * 0.42, 0, Math.PI * 2);
             ctx.fill();
-            ctx.restore();
+          } else if (org.type === "mitochondria") {
+            ctx.fillStyle = "#9a3412";
+            ctx.strokeStyle = "#fb923c";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(0, 0, org.r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            // Inner cristae squiggle
+            ctx.strokeStyle = "rgba(254, 215, 170, 0.55)";
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.moveTo(-14, -8);
+            ctx.lineTo(14, -8);
+            ctx.lineTo(-10, 2);
+            ctx.lineTo(12, 10);
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = "#0e7490";
+            ctx.strokeStyle = "#67e8f9";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(0, 0, org.r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
           }
-        }
-
-        // Draw player
-        if (state !== GameState.HOME) {
-          ctx.save();
-          const blink = hitCooldown > 0 && Math.floor(hitCooldown * 10) % 2 === 0;
-          ctx.globalAlpha = blink ? 0.45 : 1;
-          ctx.fillStyle = "#38bdf8";
-          ctx.shadowColor = "rgba(56, 189, 248, 0.7)";
-          ctx.shadowBlur = 18;
-          ctx.beginPath();
-          ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = "#e0f2fe";
-          ctx.beginPath();
-          ctx.arc(player.x - 5, player.y - 5, 5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        } else {
-          // Subtle animated ambient dot on home screen background
-          const ax = WORLD_WIDTH / 2 + Math.cos(bgTime * 0.9) * 180;
-          const ay = WORLD_HEIGHT / 2 + Math.sin(bgTime * 1.3) * 90;
-          ctx.save();
-          ctx.fillStyle = "rgba(56, 189, 248, 0.35)";
-          ctx.beginPath();
-          ctx.arc(ax, ay, 24, 0, Math.PI * 2);
-          ctx.fill();
           ctx.restore();
         }
 
-        // Subtle pointer reticle during active play
-        if (state === GameState.PLAYING && pointer.active) {
+        // Pickup stations
+        for (const p of pickupStations) {
           ctx.save();
-          ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+          ctx.translate(p.x, p.y);
+          ctx.fillStyle = "rgba(251, 191, 36, 0.14)";
+          ctx.strokeStyle = "#fbbf24";
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.arc(0, 0, p.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.setLineDash([]);
+          drawRepairPart(0, 0, 1 + Math.sin(bgTime * 4) * 0.06);
+          ctx.restore();
+        }
+
+        // Repair sites
+        for (const s of repairSites) {
+          ctx.save();
+          ctx.translate(s.x, s.y);
+          if (s.fixed) {
+            ctx.fillStyle = "#22c55e";
+            ctx.beginPath();
+            ctx.arc(0, 0, 9, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = "#dcfce7";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(-4, 0);
+            ctx.lineTo(-1, 3);
+            ctx.lineTo(4, -3);
+            ctx.stroke();
+          } else {
+            const pulse = 1 + Math.sin(bgTime * 6) * 0.18;
+            ctx.strokeStyle = "#f43f5e";
+            ctx.fillStyle = "rgba(244, 63, 94, 0.25)";
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(0, 0, 12 * pulse, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // Click-to-move marker
+        if (state === GameState.PLAYING && moveTarget) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(pointer.x, pointer.y, 10, 0, Math.PI * 2);
+          ctx.arc(moveTarget.x, moveTarget.y, 8 + Math.sin(bgTime * 8) * 2, 0, Math.PI * 2);
           ctx.stroke();
           ctx.restore();
         }
+
+        drawBot();
       }
 
       // Main fixed-timestep loop
@@ -723,41 +966,49 @@
         requestAnimationFrame(loop);
       }
 
-      // Input handlers (mouse + touch unified via Pointer/Touch events)
-      function updatePointerFromClient(clientX, clientY) {
-        const pt = getCanvasPoint(clientX, clientY);
-        pointer.x = pt.x;
-        pointer.y = pt.y;
-        pointer.active = true;
-      }
-
+      // Click / touch to move & interact
       canvas.addEventListener("pointerdown", (e) => {
         if (state !== GameState.PLAYING) return;
-        updatePointerFromClient(e.clientX, e.clientY);
-        canvas.setPointerCapture?.(e.pointerId);
-      });
+        const pt = getCanvasPoint(e.clientX, e.clientY);
 
-      canvas.addEventListener("pointermove", (e) => {
-        if (state !== GameState.PLAYING) return;
-        updatePointerFromClient(e.clientX, e.clientY);
-      });
+        // Check if clicking near a pickup station or repair site
+        let clickedInteract = false;
+        if (!bot.carrying) {
+          for (const p of pickupStations) {
+            if (Math.hypot(pt.x - p.x, pt.y - p.y) <= p.r + 18) {
+              clickedInteract = true;
+              break;
+            }
+          }
+        } else {
+          for (const s of repairSites) {
+            if (!s.fixed && Math.hypot(pt.x - s.x, pt.y - s.y) <= s.r + 22) {
+              clickedInteract = true;
+              break;
+            }
+          }
+        }
 
-      canvas.addEventListener("pointerup", () => {
-        pointer.active = false;
-      });
-
-      canvas.addEventListener("pointercancel", () => {
-        pointer.active = false;
+        // If already in range, interact immediately
+        if (clickedInteract && Math.hypot(pt.x - bot.x, pt.y - bot.y) <= 64) {
+          tryInteract();
+          moveTarget = null;
+        } else {
+          moveTarget = { x: pt.x, y: pt.y, interact: clickedInteract };
+        }
       });
 
       window.addEventListener("keydown", (e) => {
+        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) {
+          e.preventDefault();
+        }
         keys.add(e.code);
-        if (e.code === "Escape" || e.code === "KeyP") {
-          if (state === GameState.PLAYING) {
-            setState(GameState.PAUSED);
-          } else if (state === GameState.PAUSED) {
-            setState(GameState.PLAYING);
-          }
+
+        if (e.code === "Space" && state === GameState.PLAYING) {
+          tryInteract();
+        } else if (e.code === "Escape" || e.code === "KeyP") {
+          if (state === GameState.PLAYING) setState(GameState.PAUSED);
+          else if (state === GameState.PAUSED) setState(GameState.PLAYING);
         }
       });
 
@@ -765,7 +1016,7 @@
         keys.delete(e.code);
       });
 
-      // Automatically pause when the browser tab becomes hidden
+      // Automatically pause when tab is hidden
       document.addEventListener("visibilitychange", () => {
         if (document.hidden && state === GameState.PLAYING) {
           setState(GameState.PAUSED, "Game paused automatically because the tab was hidden.");
@@ -792,6 +1043,7 @@
 
       // Initialize
       resizeCanvas();
+      startLevel(0);
       setState(GameState.HOME);
       lastTimestamp = performance.now();
       requestAnimationFrame(loop);
