@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Canvas Game Shell</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-translucent: rgba(15, 23, 42, 0.82);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --danger: #f43f5e;
+      --success: #22c55e;
+      --border: rgba(148, 163, 184, 0.22);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .viewport {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 35%, #1e293b 0%, #0f172a 70%);
+    }
+
+    .stage {
+      position: relative;
+      /* Width and height are set dynamically by JS to preserve aspect ratio */
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #0b1120;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: crosshair;
+    }
+
+    /* HUD shown during active play */
+    .hud {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    .hud-stats {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(6px);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: 0.01em;
+    }
+
+    .hud-pause {
+      pointer-events: auto;
+    }
+
+    /* Overlay screens */
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--surface-translucent);
+      backdrop-filter: blur(6px);
+      z-index: 10;
+      padding: 20px;
+    }
+
+    .overlay.hidden,
+    .hud.hidden {
+      display: none;
+    }
+
+    .card {
+      width: 100%;
+      max-width: 380px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 24px;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+
+    .card h1 {
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-bottom: 8px;
+    }
+
+    .card p {
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.5;
+      margin-bottom: 20px;
+    }
+
+    .btn-group {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 10px;
+    }
+
+    .btn-row .btn {
+      flex: 1;
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      padding: 11px 16px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.08s ease, background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.98);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #082f49;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+    }
+
+    .btn-secondary {
+      background: rgba(148, 163, 184, 0.14);
+      color: var(--text);
+      border-color: var(--border);
+    }
+
+    .btn-secondary:hover {
+      background: rgba(148, 163, 184, 0.24);
+    }
+
+    .btn-sm {
+      padding: 7px 14px;
+      font-size: 13px;
+      border-radius: 999px;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 12px;
+    }
+
+    .badge-accent { background: rgba(56, 189, 248, 0.18); color: var(--accent); }
+    .badge-success { background: rgba(34, 197, 94, 0.18); color: var(--success); }
+    .badge-danger { background: rgba(244, 63, 94, 0.18); color: var(--danger); }
+  </style>
+</head>
+<body>
+  <div class="viewport">
+    <div id="stage" class="stage">
+      <canvas id="gameCanvas" aria-label="Game canvas"></canvas>
+
+      <!-- Active Play HUD -->
+      <div id="hud" class="hud hidden">
+        <div class="hud-stats">
+          <span id="hudLevel" class="pill">Level 1 / 3</span>
+          <span id="hudScore" class="pill">Stars 0 / 5</span>
+          <span id="hudLives" class="pill">Lives 3</span>
+        </div>
+        <button id="btnPause" class="btn btn-secondary btn-sm hud-pause" type="button">Pause</button>
+      </div>
+
+      <!-- Home Screen -->
+      <div id="screenHome" class="overlay">
+        <div class="card">
+          <span class="badge badge-accent">60 FPS Fixed Timestep</span>
+          <h1>Star Collector</h1>
+          <p>Move with mouse, touch, or arrow keys. Collect all stars to clear each level and avoid the red hazards.</p>
+          <div class="btn-group">
+            <button id="btnPlay" class="btn btn-primary" type="button">Play</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Paused Screen -->
+      <div id="screenPaused" class="overlay hidden">
+        <div class="card">
+          <span class="badge badge-accent">Paused</span>
+          <h1>Game Paused</h1>
+          <p id="pauseReason">Take a breather whenever you need.</p>
+          <div class="btn-group">
+            <button id="btnResume" class="btn btn-primary" type="button">Resume</button>
+            <div class="btn-row">
+              <button id="btnPauseRestart" class="btn btn-secondary" type="button">Restart</button>
+              <button id="btnPauseHome" class="btn btn-secondary" type="button">Home</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Level Complete Screen -->
+      <div id="screenLevelComplete" class="overlay hidden">
+        <div class="card">
+          <span class="badge badge-success">Level Clear</span>
+          <h1 id="levelCompleteTitle">Level 1 Complete!</h1>
+          <p id="levelCompleteSummary">Great job. Ready for the next challenge?</p>
+          <div class="btn-group">
+            <button id="btnNextLevel" class="btn btn-primary" type="button">Next Level</button>
+            <div class="btn-row">
+              <button id="btnLevelReplay" class="btn btn-secondary" type="button">Replay</button>
+              <button id="btnLevelHome" class="btn btn-secondary" type="button">Home</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Win Screen -->
+      <div id="screenWin" class="overlay hidden">
+        <div class="card">
+          <span class="badge badge-success">Victory</span>
+          <h1>You Win!</h1>
+          <p id="winSummary">You cleared all levels!</p>
+          <div class="btn-group">
+            <button id="btnWinPlayAgain" class="btn btn-primary" type="button">Play Again</button>
+            <button id="btnWinHome" class="btn btn-secondary" type="button">Home</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Lose Screen -->
+      <div id="screenLose" class="overlay hidden">
+        <div class="card">
+          <span class="badge badge-danger">Game Over</span>
+          <h1>You Lose</h1>
+          <p id="loseSummary">You ran out of lives. Try again!</p>
+          <div class="btn-group">
+            <button id="btnLoseRetry" class="btn btn-primary" type="button">Retry Level</button>
+            <button id="btnLoseHome" class="btn btn-secondary" type="button">Home</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      // Logical world dimensions (aspect ratio 16:9)
+      const WORLD_WIDTH = 960;
+      const WORLD_HEIGHT = 540;
+      const ASPECT_RATIO = WORLD_WIDTH / WORLD_HEIGHT;
+
+      // Fixed-timestep 60 FPS configuration
+      const FIXED_FPS = 60;
+      const FIXED_DT = 1 / FIXED_FPS;
+      const MAX_FRAME_DT = 0.25; // Prevents spiral of death after tab switch/lag
+
+      // Game states
+      const GameState = Object.freeze({
+        HOME: "home",
+        PLAYING: "playing",
+        PAUSED: "paused",
+        LEVEL_COMPLETE: "levelComplete",
+        WIN: "win",
+        LOSE: "lose",
+      });
+
+      const LEVELS = [
+        { targetStars: 5, hazardCount: 3, hazardSpeed: 130 },
+        { targetStars: 7, hazardCount: 5, hazardSpeed: 170 },
+        { targetStars: 9, hazardCount: 7, hazardSpeed: 210 },
+      ];
+
+      // DOM references
+      const stage = document.getElementById("stage");
+      const canvas = document.getElementById("gameCanvas");
+      const ctx = canvas.getContext("2d");
+
+      const hud = document.getElementById("hud");
+      const hudLevel = document.getElementById("hudLevel");
+      const hudScore = document.getElementById("hudScore");
+      const hudLives = document.getElementById("hudLives");
+
+      const screens = {
+        [GameState.HOME]: document.getElementById("screenHome"),
+        [GameState.PAUSED]: document.getElementById("screenPaused"),
+        [GameState.LEVEL_COMPLETE]: document.getElementById("screenLevelComplete"),
+        [GameState.WIN]: document.getElementById("screenWin"),
+        [GameState.LOSE]: document.getElementById("screenLose"),
+      };
+
+      const pauseReason = document.getElementById("pauseReason");
+      const levelCompleteTitle = document.getElementById("levelCompleteTitle");
+      const levelCompleteSummary = document.getElementById("levelCompleteSummary");
+      const winSummary = document.getElementById("winSummary");
+      const loseSummary = document.getElementById("loseSummary");
+
+      // Runtime state
+      let state = GameState.HOME;
+      let levelIndex = 0;
+      let starsCollected = 0;
+      let totalScore = 0;
+      let lives = 3;
+      let hitCooldown = 0;
+      let bgTime = 0;
+
+      // Loop timing
+      let accumulator = 0;
+      let lastTimestamp = performance.now();
+
+      // Pointer position in logical canvas coordinates
+      const pointer = {
+        active: false,
+        x: WORLD_WIDTH / 2,
+        y: WORLD_HEIGHT / 2,
+      };
+
+      const keys = new Set();
+
+      // Entities
+      const player = {
+        x: WORLD_WIDTH / 2,
+        y: WORLD_HEIGHT / 2,
+        radius: 18,
+        speed: 360,
+      };
+
+      let star = null;
+      let hazards = [];
+
+      // Fit canvas stage inside any window without stretching
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const padding = 16;
+        const availW = Math.max(100, vw - padding * 2);
+        const availH = Math.max(100, vh - padding * 2);
+
+        let cssW = availW;
+        let cssH = cssW / ASPECT_RATIO;
+
+        if (cssH > availH) {
+          cssH = availH;
+          cssW = cssH * ASPECT_RATIO;
+        }
+
+        stage.style.width = `${Math.floor(cssW)}px`;
+        stage.style.height = `${Math.floor(cssH)}px`;
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(WORLD_WIDTH * dpr);
+        canvas.height = Math.round(WORLD_HEIGHT * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      // Accurately convert mouse/touch client coordinates to logical world coordinates
+      function getCanvasPoint(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = WORLD_WIDTH / rect.width;
+        const scaleY = WORLD_HEIGHT / rect.height;
+        return {
+          x: Math.max(0, Math.min(WORLD_WIDTH, (clientX - rect.left) * scaleX)),
+          y: Math.max(0, Math.min(WORLD_HEIGHT, (clientY - rect.top) * scaleY)),
+        };
+      }
+
+      // UI state transitions
+      function setState(nextState, reason = "") {
+        state = nextState;
+
+        Object.entries(screens).forEach(([key, el]) => {
+          el.classList.toggle("hidden", key !== nextState);
+        });
+
+        hud.classList.toggle("hidden", nextState !== GameState.PLAYING);
+
+        if (nextState === GameState.PAUSED) {
+          pauseReason.textContent = reason || "Take a breather whenever you need.";
+        }
+
+        // Reset timing delta on transitions so no big catch-up jump occurs
+        accumulator = 0;
+        lastTimestamp = performance.now();
+        updateHud();
+      }
+
+      function updateHud() {
+        const cfg = LEVELS[levelIndex];
+        hudLevel.textContent = `Level ${levelIndex + 1} / ${LEVELS.length}`;
+        hudScore.textContent = `Stars ${starsCollected} / ${cfg.targetStars}`;
+        hudLives.textContent = `Lives ${lives}`;
+      }
+
+      function spawnStar() {
+        const margin = 60;
+        let x, y;
+        do {
+          x = margin + Math.random() * (WORLD_WIDTH - margin * 2);
+          y = margin + 40 + Math.random() * (WORLD_HEIGHT - margin * 2 - 40);
+        } while (Math.hypot(x - player.x, y - player.y) < 120);
+
+        star = { x, y, radius: 14, pulse: 0 };
+      }
+
+      function startLevel(index) {
+        levelIndex = index;
+        const cfg = LEVELS[levelIndex];
+        starsCollected = 0;
+        lives = 3;
+        hitCooldown = 1.0;
+
+        player.x = WORLD_WIDTH / 2;
+        player.y = WORLD_HEIGHT / 2;
+        pointer.active = false;
+        pointer.x = player.x;
+        pointer.y = player.y;
+
+        hazards = [];
+        for (let i = 0; i < cfg.hazardCount; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = cfg.hazardSpeed * (0.85 + Math.random() * 0.3);
+          let hx, hy;
+          do {
+            hx = 60 + Math.random() * (WORLD_WIDTH - 120);
+            hy = 90 + Math.random() * (WORLD_HEIGHT - 150);
+          } while (Math.hypot(hx - player.x, hy - player.y) < 160);
+
+          hazards.push({
+            x: hx,
+            y: hy,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            radius: 16,
+          });
+        }
+
+        spawnStar();
+        setState(GameState.PLAYING);
+      }
+
+      function startNewGame() {
+        totalScore = 0;
+        startLevel(0);
+      }
+
+      // Fixed-timestep simulation update
+      function update(dt) {
+        bgTime += dt;
+
+        if (state !== GameState.PLAYING) {
+          return;
+        }
+
+        if (hitCooldown > 0) {
+          hitCooldown = Math.max(0, hitCooldown - dt);
+        }
+
+        // Player movement: keyboard OR pointer tracking
+        let dx = 0;
+        let dy = 0;
+        if (keys.has("ArrowLeft") || keys.has("KeyA")) dx -= 1;
+        if (keys.has("ArrowRight") || keys.has("KeyD")) dx += 1;
+        if (keys.has("ArrowUp") || keys.has("KeyW")) dy -= 1;
+        if (keys.has("ArrowDown") || keys.has("KeyS")) dy += 1;
+
+        if (dx !== 0 || dy !== 0) {
+          const len = Math.hypot(dx, dy);
+          player.x += (dx / len) * player.speed * dt;
+          player.y += (dy / len) * player.speed * dt;
+          pointer.active = false;
+        } else if (pointer.active) {
+          const pdx = pointer.x - player.x;
+          const pdy = pointer.y - player.y;
+          const dist = Math.hypot(pdx, pdy);
+          const step = player.speed * 1.4 * dt;
+          if (dist > 2) {
+            const move = Math.min(dist, step);
+            player.x += (pdx / dist) * move;
+            player.y += (pdy / dist) * move;
+          }
+        }
+
+        // Clamp player inside world bounds
+        player.x = Math.max(player.radius, Math.min(WORLD_WIDTH - player.radius, player.x));
+        player.y = Math.max(player.radius, Math.min(WORLD_HEIGHT - player.radius, player.y));
+
+        // Update star animation & check collection
+        if (star) {
+          star.pulse += dt * 4;
+          const distToStar = Math.hypot(player.x - star.x, player.y - star.y);
+          if (distToStar < player.radius + star.radius) {
+            starsCollected += 1;
+            totalScore += 100;
+            updateHud();
+
+            const cfg = LEVELS[levelIndex];
+            if (starsCollected >= cfg.targetStars) {
+              if (levelIndex + 1 < LEVELS.length) {
+                levelCompleteTitle.textContent = `Level ${levelIndex + 1} Complete!`;
+                levelCompleteSummary.textContent = `Total score: ${totalScore}. Ready for level ${levelIndex + 2}?`;
+                setState(GameState.LEVEL_COMPLETE);
+              } else {
+                winSummary.textContent = `You cleared all ${LEVELS.length} levels with a score of ${totalScore}!`;
+                setState(GameState.WIN);
+              }
+              return;
+            }
+            spawnStar();
+          }
+        }
+
+        // Update hazards & check collisions
+        for (const h of hazards) {
+          h.x += h.vx * dt;
+          h.y += h.vy * dt;
+
+          if (h.x - h.radius < 0) {
+            h.x = h.radius;
+            h.vx = Math.abs(h.vx);
+          } else if (h.x + h.radius > WORLD_WIDTH) {
+            h.x = WORLD_WIDTH - h.radius;
+            h.vx = -Math.abs(h.vx);
+          }
+
+          if (h.y - h.radius < 0) {
+            h.y = h.radius;
+            h.vy = Math.abs(h.vy);
+          } else if (h.y + h.radius > WORLD_HEIGHT) {
+            h.y = WORLD_HEIGHT - h.radius;
+            h.vy = -Math.abs(h.vy);
+          }
+
+          if (hitCooldown <= 0 && Math.hypot(player.x - h.x, player.y - h.y) < player.radius + h.radius) {
+            lives -= 1;
+            hitCooldown = 1.25;
+            updateHud();
+
+            if (lives <= 0) {
+              loseSummary.textContent = `Reached level ${levelIndex + 1} with a score of ${totalScore}.`;
+              setState(GameState.LOSE);
+              return;
+            }
+          }
+        }
+      }
+
+      // Render world
+      function render() {
+        ctx.clearRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+        // Background
+        const grad = ctx.createLinearGradient(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+        grad.addColorStop(0, "#0b1120");
+        grad.addColorStop(1, "#172554");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+        // Subtle grid
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
+        ctx.lineWidth = 1;
+        const gridSize = 48;
+        ctx.beginPath();
+        for (let x = gridSize; x < WORLD_WIDTH; x += gridSize) {
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, WORLD_HEIGHT);
+        }
+        for (let y = gridSize; y < WORLD_HEIGHT; y += gridSize) {
+          ctx.moveTo(0, y);
+          ctx.lineTo(WORLD_WIDTH, y);
+        }
+        ctx.stroke();
+
+        // Draw star target
+        if (star && state !== GameState.HOME) {
+          const r = star.radius + Math.sin(star.pulse) * 2.5;
+          ctx.save();
+          ctx.translate(star.x, star.y);
+          ctx.fillStyle = "#facc15";
+          ctx.shadowColor = "rgba(250, 204, 21, 0.7)";
+          ctx.shadowBlur = 18;
+          ctx.beginPath();
+          for (let i = 0; i < 5; i++) {
+            const outerA = (i * 2 * Math.PI) / 5 - Math.PI / 2;
+            const innerA = outerA + Math.PI / 5;
+            if (i === 0) ctx.moveTo(Math.cos(outerA) * r, Math.sin(outerA) * r);
+            else ctx.lineTo(Math.cos(outerA) * r, Math.sin(outerA) * r);
+            ctx.lineTo(Math.cos(innerA) * (r * 0.45), Math.sin(innerA) * (r * 0.45));
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Draw hazards
+        if (state !== GameState.HOME) {
+          for (const h of hazards) {
+            ctx.save();
+            ctx.fillStyle = "#f43f5e";
+            ctx.shadowColor = "rgba(244, 63, 94, 0.55)";
+            ctx.shadowBlur = 14;
+            ctx.beginPath();
+            ctx.arc(h.x, h.y, h.radius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#ffe4e6";
+            ctx.beginPath();
+            ctx.arc(h.x - 4, h.y - 4, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+
+        // Draw player
+        if (state !== GameState.HOME) {
+          ctx.save();
+          const blink = hitCooldown > 0 && Math.floor(hitCooldown * 10) % 2 === 0;
+          ctx.globalAlpha = blink ? 0.45 : 1;
+          ctx.fillStyle = "#38bdf8";
+          ctx.shadowColor = "rgba(56, 189, 248, 0.7)";
+          ctx.shadowBlur = 18;
+          ctx.beginPath();
+          ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#e0f2fe";
+          ctx.beginPath();
+          ctx.arc(player.x - 5, player.y - 5, 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        } else {
+          // Subtle animated ambient dot on home screen background
+          const ax = WORLD_WIDTH / 2 + Math.cos(bgTime * 0.9) * 180;
+          const ay = WORLD_HEIGHT / 2 + Math.sin(bgTime * 1.3) * 90;
+          ctx.save();
+          ctx.fillStyle = "rgba(56, 189, 248, 0.35)";
+          ctx.beginPath();
+          ctx.arc(ax, ay, 24, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Subtle pointer reticle during active play
+        if (state === GameState.PLAYING && pointer.active) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(pointer.x, pointer.y, 10, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Main fixed-timestep loop
+      function loop(now) {
+        const frameDt = Math.min(MAX_FRAME_DT, Math.max(0, (now - lastTimestamp) / 1000));
+        lastTimestamp = now;
+        accumulator += frameDt;
+
+        while (accumulator >= FIXED_DT) {
+          update(FIXED_DT);
+          accumulator -= FIXED_DT;
+        }
+
+        render();
+        requestAnimationFrame(loop);
+      }
+
+      // Input handlers (mouse + touch unified via Pointer/Touch events)
+      function updatePointerFromClient(clientX, clientY) {
+        const pt = getCanvasPoint(clientX, clientY);
+        pointer.x = pt.x;
+        pointer.y = pt.y;
+        pointer.active = true;
+      }
+
+      canvas.addEventListener("pointerdown", (e) => {
+        if (state !== GameState.PLAYING) return;
+        updatePointerFromClient(e.clientX, e.clientY);
+        canvas.setPointerCapture?.(e.pointerId);
+      });
+
+      canvas.addEventListener("pointermove", (e) => {
+        if (state !== GameState.PLAYING) return;
+        updatePointerFromClient(e.clientX, e.clientY);
+      });
+
+      canvas.addEventListener("pointerup", () => {
+        pointer.active = false;
+      });
+
+      canvas.addEventListener("pointercancel", () => {
+        pointer.active = false;
+      });
+
+      window.addEventListener("keydown", (e) => {
+        keys.add(e.code);
+        if (e.code === "Escape" || e.code === "KeyP") {
+          if (state === GameState.PLAYING) {
+            setState(GameState.PAUSED);
+          } else if (state === GameState.PAUSED) {
+            setState(GameState.PLAYING);
+          }
+        }
+      });
+
+      window.addEventListener("keyup", (e) => {
+        keys.delete(e.code);
+      });
+
+      // Automatically pause when the browser tab becomes hidden
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden && state === GameState.PLAYING) {
+          setState(GameState.PAUSED, "Game paused automatically because the tab was hidden.");
+        }
+      });
+
+      window.addEventListener("resize", resizeCanvas);
+
+      // Button bindings
+      document.getElementById("btnPlay").addEventListener("click", startNewGame);
+      document.getElementById("btnPause").addEventListener("click", () => {
+        if (state === GameState.PLAYING) setState(GameState.PAUSED);
+      });
+      document.getElementById("btnResume").addEventListener("click", () => setState(GameState.PLAYING));
+      document.getElementById("btnPauseRestart").addEventListener("click", () => startLevel(levelIndex));
+      document.getElementById("btnPauseHome").addEventListener("click", () => setState(GameState.HOME));
+      document.getElementById("btnNextLevel").addEventListener("click", () => startLevel(levelIndex + 1));
+      document.getElementById("btnLevelReplay").addEventListener("click", () => startLevel(levelIndex));
+      document.getElementById("btnLevelHome").addEventListener("click", () => setState(GameState.HOME));
+      document.getElementById("btnWinPlayAgain").addEventListener("click", startNewGame);
+      document.getElementById("btnWinHome").addEventListener("click", () => setState(GameState.HOME));
+      document.getElementById("btnLoseRetry").addEventListener("click", () => startLevel(levelIndex));
+      document.getElementById("btnLoseHome").addEventListener("click", () => setState(GameState.HOME));
+
+      // Initialize
+      resizeCanvas();
+      setState(GameState.HOME);
+      lastTimestamp = performance.now();
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
